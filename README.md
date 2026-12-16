@@ -35,6 +35,10 @@ Release: publish the GitHub release with the asset `dxsf-wordpress-proxy.zip` in
 
 ## Changelog
 
+### 3.1.0
+
+- The inventory reports which plugins, themes and core releases update on their own, and whether that comes from the Plugins or Themes screen or from code (a filter in a plugin, mu-plugin or the host), for the core's auto_updates check
+
 ### 3.0.1
 
 - The release zip holds a `dxsf-wordpress-proxy` folder, the name 2.x installs have, so the update replaces the plugin in place

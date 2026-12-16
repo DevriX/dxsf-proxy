@@ -84,9 +84,109 @@ class Inventory {
 		}
 
 		return array(
-			'version' => get_bloginfo( 'version' ),
-			'update'  => $update,
+			'version'     => get_bloginfo( 'version' ),
+			'update'      => $update,
+			'auto_update' => self::core_auto_update(),
 		);
+	}
+
+	/**
+	 * Which core releases WordPress installs on its own, the way Core_Upgrader::should_update_to_version() decides.
+	 *
+	 * @since 3.1.0
+	 * @return array
+	 */
+	public static function core_auto_update() {
+		if ( self::updater_disabled() ) {
+			return array(
+				'major' => false,
+				'minor' => false,
+			);
+		}
+
+		$major = 'enabled' === get_site_option( 'auto_update_core_major', 'unset' );
+		$minor = 'enabled' === get_site_option( 'auto_update_core_minor', 'enabled' );
+
+		if ( defined( 'WP_AUTO_UPDATE_CORE' ) ) {
+			if ( false === WP_AUTO_UPDATE_CORE ) {
+				$major = false;
+				$minor = false;
+			} elseif ( true === WP_AUTO_UPDATE_CORE || in_array( WP_AUTO_UPDATE_CORE, array( 'beta', 'rc', 'development', 'branch-development' ), true ) ) {
+				$major = true;
+				$minor = true;
+			} elseif ( 'minor' === WP_AUTO_UPDATE_CORE ) {
+				$major = false;
+				$minor = true;
+			}
+		}
+
+		return array(
+			'major' => (bool) apply_filters( 'allow_major_auto_core_updates', $major ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook.
+			'minor' => (bool) apply_filters( 'allow_minor_auto_core_updates', $minor ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook.
+		);
+	}
+
+	/**
+	 * Whether a plugin or theme updates on its own, and where that comes from.
+	 *
+	 * "setting" is the auto-updates link on the Plugins or Themes screen (Gravity Forms keeps its background updates
+	 * option in step with it); "code" is a filter that forces it, from a plugin, an mu-plugin or the host.
+	 *
+	 * @since 3.1.0
+	 * @param string $type   plugin or theme.
+	 * @param string $id     Plugin main file or theme slug, as WordPress stores it in the setting.
+	 * @param object $item   The update item the auto_update_{$type} filter receives.
+	 * @return array
+	 */
+	public static function item_auto_update( $type, $id, $item ) {
+		if ( self::updater_disabled() ) {
+			return array(
+				'auto_update'        => false,
+				'auto_update_source' => null,
+			);
+		}
+
+		$setting = wp_is_auto_update_enabled_for_type( $type ) && in_array( $id, (array) get_site_option( "auto_update_{$type}s", array() ), true );
+		$final   = (bool) apply_filters( "auto_update_{$type}", $setting, $item ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- core hook.
+
+		return array(
+			'auto_update'        => $final,
+			'auto_update_source' => $final ? ( $setting ? 'setting' : 'code' ) : null,
+		);
+	}
+
+	/**
+	 * The next patch release of a version, "2.9.26" to "2.9.27": the update the auto_update filters are asked about.
+	 *
+	 * Plugins such as Gravity Forms answer only for a newer version and refuse major jumps, so asking with the
+	 * installed version (or a pending major update) would say "off" on a site that installs the next fix on its own.
+	 *
+	 * @since 3.1.0
+	 * @param string $version Installed version.
+	 * @return string
+	 */
+	public static function next_patch( $version ) {
+		if ( preg_match( '/^(.*?)(\d+)(\D*)$/', (string) $version, $matches ) ) {
+			return $matches[1] . ( (int) $matches[2] + 1 );
+		}
+
+		return $version . '.1';
+	}
+
+	/**
+	 * Whether all automatic updates are off (AUTOMATIC_UPDATER_DISABLED or the automatic_updater_disabled filter).
+	 *
+	 * @since 3.1.0
+	 * @return bool
+	 */
+	public static function updater_disabled() {
+		static $disabled = null;
+
+		if ( null === $disabled ) {
+			$disabled = ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) || (bool) apply_filters( 'automatic_updater_disabled', false ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core hook.
+		}
+
+		return $disabled;
 	}
 
 	/**
@@ -162,16 +262,25 @@ class Inventory {
 		$list    = array();
 
 		foreach ( get_plugins() as $file => $plugin ) {
+			$slug   = self::plugin_slug( $file );
+			$update = isset( $updates[ $file ]->new_version ) ? $updates[ $file ]->new_version : null;
+			$item   = isset( $updates[ $file ] ) && is_object( $updates[ $file ] ) ? clone $updates[ $file ] : (object) array(
+				'plugin' => $file,
+				'slug'   => $slug,
+			);
+
+			$item->new_version = self::next_patch( $plugin['Version'] );
+
 			$list[] = array(
-				'slug'           => self::plugin_slug( $file ),
+				'slug'           => $slug,
 				'file'           => $file,
 				'name'           => $plugin['Name'],
 				'version'        => $plugin['Version'],
 				'kind'           => 'plugin',
 				'active'         => is_plugin_active( $file ),
 				'network_active' => is_multisite() && is_plugin_active_for_network( $file ),
-				'update'         => isset( $updates[ $file ]->new_version ) ? $updates[ $file ]->new_version : null,
-			);
+				'update'         => $update,
+			) + self::item_auto_update( 'plugin', $file, $item );
 		}
 
 		foreach ( get_mu_plugins() as $file => $plugin ) {
@@ -203,6 +312,10 @@ class Inventory {
 		$list       = array();
 
 		foreach ( wp_get_themes() as $slug => $theme ) {
+			$item = (object) ( isset( $updates[ $slug ] ) && is_array( $updates[ $slug ] ) ? $updates[ $slug ] : array( 'theme' => $slug ) );
+
+			$item->new_version = self::next_patch( (string) $theme->get( 'Version' ) );
+
 			$list[] = array(
 				'slug'    => $slug,
 				'name'    => $theme->get( 'Name' ),
@@ -210,7 +323,7 @@ class Inventory {
 				'active'  => $slug === $stylesheet || $slug === $template,
 				'role'    => $slug === $stylesheet ? ( $stylesheet === $template ? 'theme' : 'child' ) : ( $slug === $template ? 'parent' : '' ),
 				'update'  => isset( $updates[ $slug ]['new_version'] ) ? $updates[ $slug ]['new_version'] : null,
-			);
+			) + self::item_auto_update( 'theme', $slug, $item );
 		}
 
 		return $list;

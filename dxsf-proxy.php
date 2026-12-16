@@ -15,7 +15,7 @@
  * Plugin Name:       DXSF Proxy
  * Plugin URI:        https://devrix.com
  * Description:       Stability Framework Proxy Plugin
- * Version:           3.0.1
+ * Version:           3.1.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Tested up to:      7.1
@@ -37,7 +37,7 @@ if ( ! defined( 'WPINC' ) ) {
  * For the versioning of the plugin is used SemVer - https://semver.org
  * Rename this for every new plugin and update it as you release new versions.
  */
-define( 'DXSF_PROXY_VERSION', '3.0.1' );
+define( 'DXSF_PROXY_VERSION', '3.1.0' );
 
 if ( ! defined( 'DXSF_PROXY_DIR' ) ) {
 	define( 'DXSF_PROXY_DIR', plugin_dir_path( __FILE__ ) );
