@@ -20,13 +20,13 @@ namespace Dxsf_proxy;
 class Activator {
 
 	/**
-	 * Short Description. (use period)
-	 *
-	 * Long Description.
+	 * Schedule the file watch. The push is scheduled on init once the site is connected, see Client::schedule().
 	 *
 	 * @since    1.0.0
 	 */
 	public static function activate() {
-		// The push is scheduled on init once the site is connected, see Client::schedule().
+		require_once __DIR__ . '/class-file-watch.php';
+
+		File_Watch::schedule();
 	}
 }

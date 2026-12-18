@@ -1,6 +1,6 @@
 {
 	"name": "dxsf-proxy",
-	"version": "2.3.4",
+	"version": "3.2.0",
 	"description": "Proxy for DXSF",
 	"author": "DevriX",
 	"private": false,
