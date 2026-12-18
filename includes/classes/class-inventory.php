@@ -4,7 +4,8 @@
  *
  * One payload for the daily push. It carries everything the vulnerability
  * matching needs later (versions of core, PHP, database, web server, every
- * plugin and theme), so the scans need no second proxy release.
+ * plugin and theme), so the scans need no second proxy release. Since 3.2.0 it
+ * also carries the file watch result (see File_Watch).
  *
  * @link       https://devrix.com
  * @since      3.0.0
@@ -43,6 +44,7 @@ class Inventory {
 			'plugins'       => self::plugins(),
 			'themes'        => self::themes(),
 			'users'         => Handlers\Users::find( get_option( 'dxsf_email_extensions', '' ) ),
+			'files'         => File_Watch::report(),
 		);
 	}
 

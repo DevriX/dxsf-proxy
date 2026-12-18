@@ -93,6 +93,88 @@ class Admin {
 		add_settings_field( 'dxsf_date_format', __( 'Log date format', 'dxsf-proxy' ), array( $this, 'render_dxsf_date_format_field' ), 'dxsf-settings-section', 'dxsf-settings-section' );
 		add_settings_field( 'dxsf_email_extensions', __( 'Email extensions', 'dxsf-proxy' ), array( $this, 'render_dxsf_email_extensions_field' ), 'dxsf-settings-section', 'dxsf-settings-section' );
 		add_settings_field( 'dxsf_remote_address', __( 'Legacy server address', 'dxsf-proxy' ), array( $this, 'render_dxsf_remote_address_field' ), 'dxsf-settings-section', 'dxsf-settings-section' );
+
+		add_settings_section( 'dxsf-file-watch-section', __( 'File watch settings', 'dxsf-proxy' ), '__return_false', 'dxsf-file-watch-section' );
+
+		register_setting( 'dxsf-file-watch-group', 'dxsf_file_watch_exclusions', array( 'sanitize_callback' => array( $this, 'sanitize_exclusions' ) ) );
+		register_setting( 'dxsf-file-watch-group', 'dxsf_file_watch_default_excludes', array( 'sanitize_callback' => array( $this, 'sanitize_checkbox' ) ) );
+		register_setting( 'dxsf-file-watch-group', 'dxsf_file_watch_alert_emails', array( 'sanitize_callback' => array( $this, 'sanitize_emails' ) ) );
+		register_setting( 'dxsf-file-watch-group', 'dxsf_file_watch_slack_webhook', array( 'sanitize_callback' => array( $this, 'sanitize_slack_webhook' ) ) );
+
+		add_settings_field( 'dxsf_file_watch_exclusions', __( 'Exclusions', 'dxsf-proxy' ), array( $this, 'render_file_watch_exclusions_field' ), 'dxsf-file-watch-section', 'dxsf-file-watch-section' );
+		add_settings_field( 'dxsf_file_watch_default_excludes', __( 'Default exclusions', 'dxsf-proxy' ), array( $this, 'render_file_watch_default_excludes_field' ), 'dxsf-file-watch-section', 'dxsf-file-watch-section' );
+		add_settings_field( 'dxsf_file_watch_alert_emails', __( 'Alert emails', 'dxsf-proxy' ), array( $this, 'render_file_watch_alert_emails_field' ), 'dxsf-file-watch-section', 'dxsf-file-watch-section' );
+		add_settings_field( 'dxsf_file_watch_slack_webhook', __( 'Slack webhook URL', 'dxsf-proxy' ), array( $this, 'render_file_watch_slack_webhook_field' ), 'dxsf-file-watch-section', 'dxsf-file-watch-section' );
+	}
+
+	/**
+	 * Keep the exclusion patterns, one per line.
+	 *
+	 * @param string $value Submitted value.
+	 * @return string
+	 */
+	public function sanitize_exclusions( $value ) {
+		$lines = preg_split( '/\r\n|\r|\n/', (string) $value );
+		$keep  = array();
+
+		foreach ( array_slice( $lines, 0, 500 ) as $line ) {
+			$line = trim( preg_replace( '/[\x00-\x1F\x7F]/', '', wp_strip_all_tags( (string) $line ) ) );
+
+			if ( '' !== $line ) {
+				$keep[] = substr( $line, 0, 255 );
+			}
+		}
+
+		return implode( "\n", $keep );
+	}
+
+	/**
+	 * A checkbox as '1' or '0'.
+	 *
+	 * @param mixed $value Submitted value.
+	 * @return string
+	 */
+	public function sanitize_checkbox( $value ) {
+		return empty( $value ) ? '0' : '1';
+	}
+
+	/**
+	 * Keep the valid email addresses, comma separated.
+	 *
+	 * @param string $value Submitted value.
+	 * @return string
+	 */
+	public function sanitize_emails( $value ) {
+		return implode( ', ', File_Watch::parse_emails( (string) $value ) );
+	}
+
+	/**
+	 * Keep a Slack incoming webhook URL. Empty keeps the saved one; the remove box clears it.
+	 *
+	 * @param string $value Submitted value.
+	 * @return string
+	 */
+	public function sanitize_slack_webhook( $value ) {
+		$saved = (string) get_option( 'dxsf_file_watch_slack_webhook', '' );
+
+		// options.php checked the nonce of the settings group.
+		if ( ! empty( $_POST['dxsf_file_watch_slack_webhook_remove'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- options.php verified the nonce.
+			return '';
+		}
+
+		$value = trim( (string) $value );
+
+		if ( '' === $value ) {
+			return $saved;
+		}
+
+		if ( File_Watch::valid_webhook( $value ) ) {
+			return esc_url_raw( $value, array( 'https' ) );
+		}
+
+		add_settings_error( 'dxsf_file_watch_slack_webhook', 'dxsf_slack_webhook', __( 'The Slack webhook URL must start with https://hooks.slack.com/. The saved one is kept.', 'dxsf-proxy' ) );
+
+		return $saved;
 	}
 
 	/**
@@ -147,6 +229,43 @@ class Admin {
 	}
 
 	/**
+	 * Run the file watch now, from the settings page.
+	 */
+	public function file_watch_run() {
+		if ( ! self::is_devrix_admin() ) {
+			wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'dxsf-proxy' ), 403 );
+		}
+
+		check_admin_referer( 'dxsf_file_watch_run' );
+
+		File_Watch::run( true );
+
+		wp_safe_redirect( add_query_arg( 'dxsf-file-watch', 'checked', admin_url( 'admin.php?page=' . self::PAGE ) ) . '#dxsf-file-watch' );
+		exit;
+	}
+
+	/**
+	 * Record the file baseline, from the settings page.
+	 */
+	public function file_watch_baseline() {
+		if ( ! self::is_devrix_admin() ) {
+			wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'dxsf-proxy' ), 403 );
+		}
+
+		check_admin_referer( 'dxsf_file_watch_baseline' );
+
+		$summary = File_Watch::record_baseline();
+		$status  = is_wp_error( $summary ) ? 'baseline-failed' : 'baseline';
+
+		if ( ! is_wp_error( $summary ) ) {
+			File_Watch::run( false );
+		}
+
+		wp_safe_redirect( add_query_arg( 'dxsf-file-watch', $status, admin_url( 'admin.php?page=' . self::PAGE ) ) . '#dxsf-file-watch' );
+		exit;
+	}
+
+	/**
 	 * Notices for DevriX administrators: a revoked site, an outdated proxy, a failing push.
 	 */
 	public function admin_notices() {
@@ -169,6 +288,18 @@ class Admin {
 				'<div class="notice notice-error"><p>%s</p></div>',
 				/* translators: %s: minimum proxy version. */
 				esc_html( sprintf( __( 'DXSF Proxy: the Stability Framework needs proxy version %s or newer. Update the plugin.', 'dxsf-proxy' ), $min ) )
+			);
+		}
+
+		$watch = File_Watch::last_result();
+
+		if ( $watch && ! empty( $watch['total'] ) ) {
+			printf(
+				'<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>',
+				/* translators: %d: number of files. */
+				esc_html( sprintf( _n( 'DXSF Proxy: %d file differs from git or the baseline.', 'DXSF Proxy: %d files differ from git or the baseline.', (int) $watch['total'], 'dxsf-proxy' ), (int) $watch['total'] ) ),
+				esc_url( admin_url( 'admin.php?page=' . self::PAGE ) . '#dxsf-file-watch' ),
+				esc_html__( 'Review', 'dxsf-proxy' )
 			);
 		}
 	}
@@ -253,6 +384,9 @@ class Admin {
 				<?php do_settings_sections( 'dxsf-settings-section' ); ?>
 				<?php submit_button(); ?>
 			</form>
+
+			<hr>
+			<?php $this->render_file_watch(); ?>
 
 			<hr>
 			<?php $this->render_error_log(); ?>
@@ -344,6 +478,200 @@ class Admin {
 
 		// $html is escaped above; only the level spans are added.
 		echo '<pre style="height: 500px; overflow: auto; border: 1px solid #ccc; padding: 10px; background: #fff; white-space: pre-wrap">' . $html . '</pre>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+	}
+
+	/**
+	 * The file watch section: status, findings, buttons and settings.
+	 */
+	private function render_file_watch() {
+		$result = File_Watch::last_result();
+		$next   = wp_next_scheduled( File_Watch::HOOK );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+		$notice = isset( $_GET['dxsf-file-watch'] ) ? sanitize_key( wp_unslash( $_GET['dxsf-file-watch'] ) ) : '';
+		$notes  = array(
+			'checked'         => array( 'success', __( 'File check done.', 'dxsf-proxy' ) ),
+			'baseline'        => array( 'success', __( 'Baseline recorded.', 'dxsf-proxy' ) ),
+			'baseline-failed' => array( 'error', __( 'The baseline could not be recorded.', 'dxsf-proxy' ) ),
+		);
+		?>
+		<h2 id="dxsf-file-watch"><?php esc_html_e( 'File watch', 'dxsf-proxy' ); ?></h2>
+		<p class="description"><?php esc_html_e( 'Hourly check for files that differ from the site\'s git (git status), or from the recorded baseline where there is no git, and for PHP files under uploads. New findings are alerted once and pushed to the core.', 'dxsf-proxy' ); ?></p>
+
+		<?php if ( isset( $notes[ $notice ] ) ) : ?>
+			<div class="notice notice-<?php echo esc_attr( $notes[ $notice ][0] ); ?> inline"><p><?php echo esc_html( $notes[ $notice ][1] ); ?></p></div>
+		<?php endif; ?>
+
+		<?php if ( File_Watch::disabled() ) : ?>
+			<div class="notice notice-warning inline"><p><?php esc_html_e( 'DXSF_FILE_WATCH_DISABLED in wp-config.php turns the file watch off.', 'dxsf-proxy' ); ?></p></div>
+		<?php endif; ?>
+
+		<table class="widefat striped" style="max-width: 720px">
+			<tbody>
+				<tr><td><?php esc_html_e( 'Mode', 'dxsf-proxy' ); ?></td><td><?php echo esc_html( $result ? File_Watch::describe_mode( $result ) : __( 'never checked', 'dxsf-proxy' ) ); ?></td></tr>
+				<?php if ( $result && $result['base'] ) : ?>
+					<tr><td><?php esc_html_e( 'Paths relative to', 'dxsf-proxy' ); ?></td><td><code><?php echo esc_html( $result['base'] ); ?></code></td></tr>
+				<?php endif; ?>
+				<tr><td><?php esc_html_e( 'Last check', 'dxsf-proxy' ); ?></td><td><?php echo esc_html( $result ? wp_date( 'Y-m-d H:i', (int) $result['checked_ts'] ) : __( 'never', 'dxsf-proxy' ) ); ?></td></tr>
+				<tr><td><?php esc_html_e( 'Next check', 'dxsf-proxy' ); ?></td><td><?php echo esc_html( $next ? wp_date( 'Y-m-d H:i', $next ) : __( 'not scheduled', 'dxsf-proxy' ) ); ?></td></tr>
+				<?php if ( $result ) : ?>
+					<tr>
+						<td><?php esc_html_e( 'Findings', 'dxsf-proxy' ); ?></td>
+						<td>
+							<?php
+							$counts = array();
+							foreach ( (array) $result['counts'] as $status => $count ) {
+								$counts[] = $count . ' ' . $status;
+							}
+							/* translators: 1: findings, 2: counts by status, 3: excluded files. */
+							echo esc_html( sprintf( __( '%1$d (%2$s), %3$d excluded', 'dxsf-proxy' ), (int) $result['total'], $counts ? implode( ', ', $counts ) : '-', (int) $result['excluded'] ) . ( $result['truncated'] ? ', ' . __( 'truncated', 'dxsf-proxy' ) : '' ) );
+							?>
+						</td>
+					</tr>
+					<?php if ( ! empty( $result['error'] ) ) : ?>
+						<tr><td><?php esc_html_e( 'Error', 'dxsf-proxy' ); ?></td><td><?php echo esc_html( $result['error'] ); ?></td></tr>
+					<?php elseif ( ! empty( $result['git_error'] ) && 'git' !== $result['mode'] ) : ?>
+						<tr><td><?php esc_html_e( 'Git', 'dxsf-proxy' ); ?></td><td><?php echo esc_html( $result['git_error'] ); ?></td></tr>
+					<?php endif; ?>
+				<?php endif; ?>
+				<?php $baseline = File_Watch::baseline_summary(); ?>
+				<tr>
+					<td><?php esc_html_e( 'Baseline', 'dxsf-proxy' ); ?></td>
+					<td>
+						<?php
+						echo esc_html(
+							$baseline
+								/* translators: 1: date, 2: number of files. */
+								? sprintf( __( 'recorded %1$s, %2$d files', 'dxsf-proxy' ), $baseline['recorded_at'], $baseline['files'] )
+								: __( 'none (only needed without git)', 'dxsf-proxy' )
+						);
+						?>
+					</td>
+				</tr>
+			</tbody>
+		</table>
+
+		<div style="display: flex; gap: 8px">
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="dxsf_file_watch_run">
+				<?php wp_nonce_field( 'dxsf_file_watch_run' ); ?>
+				<?php submit_button( __( 'Run check now', 'dxsf-proxy' ), 'secondary', 'submit', true, File_Watch::disabled() ? array( 'disabled' => 'disabled' ) : array() ); ?>
+			</form>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="dxsf_file_watch_baseline">
+				<?php wp_nonce_field( 'dxsf_file_watch_baseline' ); ?>
+				<?php submit_button( __( 'Record baseline', 'dxsf-proxy' ), 'secondary', 'submit', true, array( 'onclick' => "return confirm('" . esc_js( __( 'Record the current files as the trusted baseline? Only do this on a clean site.', 'dxsf-proxy' ) ) . "');" ) ); ?>
+			</form>
+		</div>
+
+		<?php if ( $result && $result['findings'] ) : ?>
+			<div style="max-height: 400px; overflow: auto; max-width: 960px">
+				<table class="widefat striped">
+					<thead><tr><th><?php esc_html_e( 'Status', 'dxsf-proxy' ); ?></th><th><?php esc_html_e( 'Path', 'dxsf-proxy' ); ?></th></tr></thead>
+					<tbody>
+						<?php foreach ( $result['findings'] as $finding ) : ?>
+							<tr>
+								<td><?php echo esc_html( $finding['status'] ); ?></td>
+								<td>
+									<code><?php echo esc_html( $finding['path'] ); ?></code>
+									<?php if ( isset( $finding['from'] ) ) : ?>
+										<?php /* translators: %s: old path. */ ?>
+										<span class="description"><?php echo esc_html( sprintf( __( 'from %s', 'dxsf-proxy' ), $finding['from'] ) ); ?></span>
+									<?php endif; ?>
+								</td>
+							</tr>
+						<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+			<?php if ( $result['total'] > count( $result['findings'] ) ) : ?>
+				<?php /* translators: 1: listed, 2: total. */ ?>
+				<p class="description"><?php echo esc_html( sprintf( __( 'First %1$d of %2$d listed. Run wp dxsf files --format=json for the stored list.', 'dxsf-proxy' ), count( $result['findings'] ), (int) $result['total'] ) ); ?></p>
+			<?php endif; ?>
+		<?php endif; ?>
+
+		<form method="post" action="options.php">
+			<?php settings_fields( 'dxsf-file-watch-group' ); ?>
+			<?php do_settings_sections( 'dxsf-file-watch-section' ); ?>
+			<?php submit_button( __( 'Save file watch settings', 'dxsf-proxy' ) ); ?>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Render the exclusions field, with the patterns from wp-config.php, the filter and the defaults below it.
+	 */
+	public function render_file_watch_exclusions_field() {
+		$value = (string) get_option( 'dxsf_file_watch_exclusions', '' );
+		$other = array();
+
+		foreach ( File_Watch::exclusions() as $item ) {
+			if ( 'setting' !== $item['source'] ) {
+				$other[] = $item['pattern'] . '  (' . $item['source'] . ')';
+			}
+		}
+		?>
+		<textarea name="dxsf_file_watch_exclusions" rows="8" class="large-text code" spellcheck="false"><?php echo esc_textarea( $value ); ?></textarea>
+		<p class="description"><?php esc_html_e( 'One glob pattern per line, matched against the paths listed above. * also matches /, so dir/* covers every subfolder; a pattern without a slash also matches the file name in any folder; a trailing / means everything below. {content} and {uploads} stand for those folders. Lines starting with # are comments.', 'dxsf-proxy' ); ?></p>
+		<p class="description"><?php esc_html_e( 'PHP files under uploads are reported even when the default exclusions cover uploads; only a pattern here, in DXSF_FILE_WATCH_EXCLUDE or from the filter silences them.', 'dxsf-proxy' ); ?></p>
+		<?php if ( $other ) : ?>
+			<p class="description"><?php esc_html_e( 'Also in effect:', 'dxsf-proxy' ); ?></p>
+			<pre style="max-width: 720px; white-space: pre-wrap"><?php echo esc_html( implode( "\n", $other ) ); ?></pre>
+		<?php endif; ?>
+		<?php
+	}
+
+	/**
+	 * Render the default exclusions checkbox.
+	 */
+	public function render_file_watch_default_excludes_field() {
+		$locked = defined( 'DXSF_FILE_WATCH_DEFAULT_EXCLUDES' );
+		?>
+		<label>
+			<input type="checkbox" name="dxsf_file_watch_default_excludes" value="1" <?php checked( File_Watch::default_excludes_enabled() ); ?> <?php disabled( $locked ); ?>>
+			<?php esc_html_e( 'Skip caches, logs, uploads and the other folders that change on a healthy site', 'dxsf-proxy' ); ?>
+		</label>
+		<?php if ( $locked ) : ?>
+			<input type="hidden" name="dxsf_file_watch_default_excludes" value="<?php echo esc_attr( get_option( 'dxsf_file_watch_default_excludes', '1' ) ); ?>">
+			<p class="description"><?php esc_html_e( 'Set by DXSF_FILE_WATCH_DEFAULT_EXCLUDES in wp-config.php.', 'dxsf-proxy' ); ?></p>
+		<?php endif; ?>
+		<?php
+	}
+
+	/**
+	 * Render the alert emails field.
+	 */
+	public function render_file_watch_alert_emails_field() {
+		?>
+		<input type="text" name="dxsf_file_watch_alert_emails" value="<?php echo esc_attr( get_option( 'dxsf_file_watch_alert_emails', '' ) ); ?>" class="large-text">
+		<p class="description"><?php esc_html_e( 'Comma separated. Addresses in DXSF_FILE_WATCH_EMAILS in wp-config.php get the alerts too.', 'dxsf-proxy' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Render the Slack webhook field. The saved URL is a secret and is not printed.
+	 */
+	public function render_file_watch_slack_webhook_field() {
+		if ( defined( 'DXSF_FILE_WATCH_SLACK_WEBHOOK' ) ) {
+			echo '<p class="description">' . esc_html__( 'Set by DXSF_FILE_WATCH_SLACK_WEBHOOK in wp-config.php.', 'dxsf-proxy' ) . '</p>';
+			return;
+		}
+
+		$saved = '' !== (string) get_option( 'dxsf_file_watch_slack_webhook', '' );
+		?>
+		<input type="password" name="dxsf_file_watch_slack_webhook" value="" class="large-text" autocomplete="off" placeholder="https://hooks.slack.com/services/...">
+		<p class="description">
+			<?php
+			echo esc_html(
+				$saved
+					? __( 'Saved. Leave empty to keep it, paste a new one to replace it.', 'dxsf-proxy' )
+					: __( 'Optional. A Slack incoming webhook URL, https://hooks.slack.com/ only.', 'dxsf-proxy' )
+			);
+			?>
+		</p>
+		<?php if ( $saved ) : ?>
+			<label><input type="checkbox" name="dxsf_file_watch_slack_webhook_remove" value="1"> <?php esc_html_e( 'Remove the saved webhook', 'dxsf-proxy' ); ?></label>
+		<?php endif; ?>
+		<?php
 	}
 
 	/**

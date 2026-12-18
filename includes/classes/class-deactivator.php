@@ -28,5 +28,6 @@ class Deactivator {
 	 */
 	public static function deactivate() {
 		wp_clear_scheduled_hook( 'dxsf_proxy_push' );
+		wp_clear_scheduled_hook( 'dxsf_proxy_file_watch' );
 	}
 }

@@ -37,6 +37,14 @@ class Settings {
 		'dxsf_date_format',
 		'dxsf_remote_address',
 		'dxsf_email_extensions',
+		'dxsf_file_watch_result',
+		'dxsf_file_watch_known',
+		'dxsf_file_watch_baseline',
+		'dxsf_file_watch_baseline_data',
+		'dxsf_file_watch_exclusions',
+		'dxsf_file_watch_default_excludes',
+		'dxsf_file_watch_alert_emails',
+		'dxsf_file_watch_slack_webhook',
 	);
 
 	/**

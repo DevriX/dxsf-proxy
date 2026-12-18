@@ -38,11 +38,37 @@ $dxsf_options = array(
 	'dxsf_date_format',
 	'dxsf_remote_address',
 	'dxsf_email_extensions',
+	'dxsf_file_watch_result',
+	'dxsf_file_watch_known',
+	'dxsf_file_watch_baseline',
+	'dxsf_file_watch_baseline_data',
+	'dxsf_file_watch_exclusions',
+	'dxsf_file_watch_default_excludes',
+	'dxsf_file_watch_alert_emails',
+	'dxsf_file_watch_slack_webhook',
 );
+
+// The file watch baseline under uploads: a random-named JSON file and the guards of its folder.
+$dxsf_uploads = wp_upload_dir( null, false );
+$dxsf_storage = ! empty( $dxsf_uploads['basedir'] ) ? $dxsf_uploads['basedir'] . '/dxsf-proxy' : '';
+
+if ( $dxsf_storage && is_dir( $dxsf_storage ) ) {
+	$dxsf_files = array_merge( (array) glob( $dxsf_storage . '/baseline-*.json' ), array( $dxsf_storage . '/.htaccess', $dxsf_storage . '/index.html' ) );
+
+	foreach ( $dxsf_files as $dxsf_file ) {
+		if ( is_string( $dxsf_file ) && file_exists( $dxsf_file ) ) {
+			wp_delete_file( $dxsf_file );
+		}
+	}
+
+	rmdir( $dxsf_storage ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- own empty folder.
+}
 
 foreach ( $dxsf_options as $dxsf_option ) {
 	delete_option( $dxsf_option );
 }
 
 wp_clear_scheduled_hook( 'dxsf_proxy_push' );
+wp_clear_scheduled_hook( 'dxsf_proxy_file_watch' );
+delete_transient( 'dxsf_file_watch_lock' );
 delete_transient( 'dxsf_proxy_update' );

@@ -133,6 +133,8 @@ class Dxsf_Proxy {
 		$this->loader->add_action( 'admin_init', $plugin_admin, 'register_dxsf_settings' );
 		$this->loader->add_action( 'admin_post_dxsf_save_connection', $plugin_admin, 'save_connection' );
 		$this->loader->add_action( 'admin_post_dxsf_push_now', $plugin_admin, 'push_now' );
+		$this->loader->add_action( 'admin_post_dxsf_file_watch_run', $plugin_admin, 'file_watch_run' );
+		$this->loader->add_action( 'admin_post_dxsf_file_watch_baseline', $plugin_admin, 'file_watch_baseline' );
 		$this->loader->add_action( 'admin_notices', $plugin_admin, 'admin_notices' );
 
 		$updater = new Updater\Update();
@@ -160,6 +162,10 @@ class Dxsf_Proxy {
 		// The push. Scheduled on init too, because sites updated from 2.x never run the activation hook.
 		add_action( Client::HOOK, array( Client::class, 'scheduled_push' ) );
 		add_action( 'init', array( Client::class, 'schedule' ) );
+
+		// The hourly file watch, self-healing on init for the same reason.
+		add_action( File_Watch::HOOK, array( File_Watch::class, 'scheduled_check' ) );
+		add_action( 'init', array( File_Watch::class, 'schedule' ) );
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			\WP_CLI::add_command( 'dxsf', CLI::class );
